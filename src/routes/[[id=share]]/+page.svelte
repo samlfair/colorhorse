@@ -22,11 +22,8 @@
 	import compileCSS from "$lib/compileCSS.js";
 	import { buildAseFile } from "$lib/ase.js";
 	import { encodeUrlState, decodeUrlState, URL_STATE_DEFAULTS, SHADE_COUNT_RANGE, URL_STATE_VERSION, KNOWN_URL_STATE_VERSIONS } from "$lib/url-state.js";
-	import { shareId } from "$lib/share.js";
+	import { shareId, sharedPalette } from "$lib/share.js";
 	import { getWheel, getGamut } from "colorhorse";
-	import LogoMark from "$lib/LogoMark.svelte"
-	import { logoColors } from "$lib/logo-colors.js"
-	import { huesFromColorOne } from "$lib/hue-palette.js"
 	import CircleDemo from "$lib/CircleDemo.svelte"
 	import RadarDemo from "$lib/RadarDemo.svelte"
 	import LineDemo from "$lib/LineDemo.svelte"
@@ -37,8 +34,14 @@
 	import Copy from "$lib/Copy.svelte"
 	import Check from "$lib/Check.svelte"
 	import Download from "$lib/Download.svelte"
+	import Reset from "$lib/Reset.svelte"
+	import PreviewImage from "$lib/PreviewImage.svelte"
 	import Man from "$lib/Man.svelte"
 	import PostDemo from "$lib/PostDemo.svelte"
+	import HistoryTile from "$lib/HistoryTile.svelte"
+	import Bluesky from "$lib/Bluesky.svelte"
+	import Star from "$lib/Star.svelte"
+	import { recordPalette, toggleFavorite, parseHistory, serializeHistory, tileColors, HISTORY_STORAGE_KEY } from "$lib/history.js"
 	import * as content from "$lib/Content.svx"
 
 	const NUM_D = 12;
@@ -212,6 +215,7 @@
 		{ id: "space", label: "Space" },
 		{ id: "example", label: "Example" },
 		{ id: "theory", label: "Theory" },
+		{ id: "history", label: "History" },
 		{ id: "about", label: "About" },
 	];
 	// Older links use the tabs' former names.
@@ -349,19 +353,10 @@
 			azimuth: 30,
 			elevation: 18,
 		};
-		a1Color = DEFAULTS.a1Color;
-		a2Color = DEFAULTS.a2Color;
-		minL = settingsFromUrl.dark ?? minL;
-		maxL = settingsFromUrl.light ?? maxL;
-		minChroma = settingsFromUrl.sat ?? minChroma;
-		contrast = settingsFromUrl.contrast ?? contrast;
-		wheel = settingsFromUrl.wheel ?? wheel;
-		gamut = settingsFromUrl.gamut ?? gamut;
-		colorTwoSlot = settingsFromUrl.slot ?? colorTwoSlot;
-		shadeCount = settingsFromUrl.shades ?? shadeCount;
-		roleModel = KNOWN_URL_STATE_VERSIONS.includes(settingsFromUrl.version) ? settingsFromUrl.version : URL_STATE_VERSION;
+		applySettings({ ...settingsFromUrl, colorOne: DEFAULTS.a1Color, colorTwo: DEFAULTS.a2Color });
 		colorized = true
 		anchorsSeeded = true
+		historyEntries = readStoredHistory();
 
 		const phoneQuery = window.matchMedia("(width < 800px)");
 		const onPhoneChange = () => phoneLayout = phoneQuery.matches;
@@ -380,8 +375,15 @@
 			if (event.key === COLOR_SCHEME_STORAGE_KEY) colorSchemeOverride = readStoredColorScheme();
 		};
 		window.addEventListener("storage", onStorage);
+		// Another tab's history replaces this one's, so neither overwrites
+		// the other with an old copy.
+		const onHistoryStorage = (event) => {
+			if (event.key === HISTORY_STORAGE_KEY) historyEntries = readStoredHistory();
+		};
+		window.addEventListener("storage", onHistoryStorage);
 
 		return () => {
+			window.removeEventListener("storage", onHistoryStorage);
 			phoneQuery.removeEventListener("change", onPhoneChange);
 			mq.removeEventListener("change", onChange);
 			window.removeEventListener("storage", onStorage);
@@ -398,6 +400,102 @@
 		} catch {
 			return null;
 		}
+	}
+
+	// Sets every setting a URL carries (url-state.js), for a link on load or
+	// a history entry: what it leaves out goes back to its default. The
+	// sliders' adjustments go too, since the colors it gives are already
+	// adjusted. The wheel and gamut come first: the sliders' values are read
+	// from the colors through them.
+	function applySettings(settings) {
+		wheel = settings.wheel ?? URL_STATE_DEFAULTS.wheel;
+		gamut = settings.gamut ?? URL_STATE_DEFAULTS.gamut;
+		a1Color = settings.colorOne;
+		a2Color = settings.colorTwo;
+		resetHue();
+		resetLightness();
+		resetSaturation();
+		minL = settings.dark ?? URL_STATE_DEFAULTS.dark;
+		maxL = settings.light ?? URL_STATE_DEFAULTS.light;
+		minChroma = settings.sat ?? URL_STATE_DEFAULTS.sat;
+		contrast = settings.contrast ?? URL_STATE_DEFAULTS.contrast;
+		colorTwoSlot = settings.slot ?? URL_STATE_DEFAULTS.slot;
+		shadeCount = settings.shades ?? URL_STATE_DEFAULTS.shades;
+		roleModel = KNOWN_URL_STATE_VERSIONS.includes(settings.version) ? settings.version : URL_STATE_VERSION;
+	}
+
+	// History (history.js): every palette made here, newest first, kept in
+	// this browser. The panel shows the latest few; the History tab, all.
+	let historyEntries = $state.raw([]);
+	let currentHistoryId = $state(null);
+	// The panel's tiles: three rows of three, or of two where the panel is
+	// narrow (the ninth then hides; see the styles).
+	const PANEL_HISTORY_COUNT = 9;
+	// A palette is recorded once it's held still this long, and not while a
+	// slider is held, so a drag records only where it's let go. Shuffle and
+	// Swap record at once (recordHistoryNow).
+	const HISTORY_SETTLE_MS = 700;
+	let pointerHeld = $state(false);
+
+	function readStoredHistory() {
+		try {
+			return parseHistory(localStorage.getItem(HISTORY_STORAGE_KEY));
+		} catch {
+			return [];
+		}
+	}
+
+	function storeHistory() {
+		try {
+			localStorage.setItem(HISTORY_STORAGE_KEY, serializeHistory(historyEntries));
+		} catch {
+			// Storage blocked or full: the history still works for this visit.
+		}
+	}
+
+	// The palette showing, with its tile's four colors (history.js), which
+	// every slider shows in.
+	function currentPalette() {
+		return { colors: tileColors(urlQuery), query: urlQuery, icon: null };
+	}
+
+	function recordHistory(palette) {
+		if (!palette.colors) return;
+		({ entries: historyEntries, currentId: currentHistoryId } = recordPalette(historyEntries, currentHistoryId, palette));
+		storeHistory();
+	}
+
+	function recordHistoryNow() {
+		if (anchorsSeeded) recordHistory(untrack(currentPalette));
+	}
+
+	$effect(() => {
+		if (!anchorsSeeded || pointerHeld) return;
+		const palette = currentPalette();
+		const timer = setTimeout(() => recordHistory(palette), HISTORY_SETTLE_MS);
+		return () => clearTimeout(timer);
+	});
+
+	let currentIsFavorite = $derived(historyEntries.find((entry) => entry.id === currentHistoryId)?.favorite ?? false);
+	let favoriteEntries = $derived(historyEntries.filter((entry) => entry.favorite));
+
+	// Favorites the palette showing, or unfavorites it: the only way a
+	// favorite goes. It's recorded first, in case it hasn't been yet.
+	function toggleCurrentFavorite() {
+		recordHistoryNow();
+		if (!currentHistoryId) return;
+		historyEntries = toggleFavorite(historyEntries, currentHistoryId);
+		storeHistory();
+	}
+
+	// Shows an entry's palette, leaving it where it is in the list.
+	function restoreHistoryEntry(entryId) {
+		const entry = historyEntries.find((candidate) => candidate.id === entryId);
+		if (!entry) return;
+		const settings = decodeUrlState(entry.query);
+		if (!settings.colorOne || !settings.colorTwo) return;
+		currentHistoryId = entryId;
+		applySettings(settings);
 	}
 
 	// Switches to the opposite of what's showing. Switching back to the
@@ -444,7 +542,7 @@
 	let chromaTwoAdjusted = $state(false)
 
 	// Each panel's Reset button: drop that panel's override so getAnchors()
-	// falls back to the color inputs again, and snap the sliders themselves
+	// falls back to the palette's colors again, and snap the sliders themselves
 	// back to those same color-extracted values (they don't move on their
 	// own just because the override flag flipped -- $derived only recomputes
 	// when a1Color/a2Color change, not when *Adjusted does).
@@ -554,6 +652,8 @@
 			version: roleModel,
 		}),
 	);
+	// The link-preview image's colors for these settings, as the Worker draws them.
+	let previewImageColors = $derived(sharedPalette(urlQuery).imageColors);
 	let pendingUrlQuery = null;
 	let urlWriteTimer = null;
 	function writeUrlQuery() {
@@ -764,15 +864,6 @@
 	let points = $derived(colorPoints(cyl));
 	let themePoints = $derived(themeCyl === cyl ? points : colorPoints(themeCyl));
 
-	// The logo takes its colors from the page's 10-shade palette, by hue
-	// counted from color one's (see logo-colors.js).
-	let logoRegionColors = $derived.by(() => {
-		const hues = Array.from({ length: NUM_D }, (_, dIndex) => ({
-			shades: Array.from({ length: THEME_SHADE_COUNT }, (_, shadeIndex) => themePoints[shadeIndex * NUM_D + dIndex].color.hex),
-		}));
-		const [colorOneIndex, colorTwoIndex] = themeCyl.anchorIndices;
-		return logoColors(huesFromColorOne({ hues, colorOneIndex, colorTwoIndex }).hues);
-	});
 
 	
 	function chromaValuesForHue(dIndex) {
@@ -865,9 +956,12 @@
 	function setColorTwoSlot(slot) {
 		colorTwoSlot = slot === nearestColorTwoSlot ? "nearest" : slot;
 	}
-	function startNewPalette(colorOne, colorTwo) {
+	function setAnchorColors(colorOne, colorTwo) {
 		a1Color = colorOne;
 		a2Color = colorTwo;
+	}
+	function startNewPalette(colorOne, colorTwo) {
+		setAnchorColors(colorOne, colorTwo);
 		roleModel = URL_STATE_VERSION;
 	}
 	let assignedRoleNames = $derived(ROLE_ORDER.filter((roleName) => roleName in scheme.roles));
@@ -1146,6 +1240,8 @@
 </svelte:head>
 
 <svelte:window
+	onpointerup={() => pointerHeld = false}
+	onpointercancel={() => pointerHeld = false}
 	onkeydown={(event) => {
 		if (event.key === "Escape" && phoneLayout && settingsOpen) closeSettings();
 	}}
@@ -1164,6 +1260,15 @@
 						>{tab.label}</a>
 					</li>
 				{/each}
+				<li class="bluesky">
+					<a
+						href="https://bsky.app/profile/color.horse"
+						target="_blank"
+						rel="noopener noreferrer"
+						aria-label="Color Horse on Bluesky (opens in a new tab)"
+						title="Color Horse on Bluesky"
+					><Bluesky /></a>
+				</li>
 			</ul>
 		</nav>
 	</header>
@@ -1455,7 +1560,50 @@
 			hidden={activeTab !== "example"}
 		>
 			<section>
-				<PostDemo />
+				<PostDemo imageColors={previewImageColors} />
+			</section>
+		</div>
+
+		<div
+			id="history"
+			hidden={activeTab !== "history"}
+		>
+			<h2>Favorites</h2>
+
+			<section>
+				{#if favoriteEntries.length}
+					<ul class="history-tiles">
+						{#each favoriteEntries as entry (entry.id)}
+							<li>
+								<HistoryTile
+									colors={entry.colors}
+									favorite
+									current={entry.id === currentHistoryId}
+									onclick={() => restoreHistoryEntry(entry.id)}
+								/>
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					{@render content.historyFavorites()}
+				{/if}
+			</section>
+
+			<h2>History</h2>
+
+			<section>
+				<ul class="history-tiles">
+					{#each historyEntries as entry (entry.id)}
+						<li>
+							<HistoryTile
+								colors={entry.colors}
+								favorite={entry.favorite}
+								current={entry.id === currentHistoryId}
+								onclick={() => restoreHistoryEntry(entry.id)}
+							/>
+						</li>
+					{/each}
+				</ul>
 			</section>
 		</div>
 
@@ -1484,7 +1632,10 @@
 
 	</main>
 
-	<aside aria-label="Settings">
+	<aside
+		aria-label="Settings"
+		onpointerdown={() => pointerHeld = true}
+	>
 		<header>
 			<button
 				type="button"
@@ -1504,10 +1655,10 @@
 		<h1 class:colorized>Color Horse</h1>
 
 		<div>
-			<LogoMark
-				{...logoRegionColors}
+			<PreviewImage
+				colors={previewImageColors}
+				banner
 				decorative
-				square
 			/>
 			{@render content.intro()}
 		</div>
@@ -1539,7 +1690,7 @@
 						type="color"
 						value={a1Color}
 						oninput={(event) => {
-							if (HEX_COLOR_PATTERN.test(event.currentTarget.value)) a1Color = event.currentTarget.value;
+							if (HEX_COLOR_PATTERN.test(event.currentTarget.value)) setAnchorColors(event.currentTarget.value, a2Color);
 						}}
 					/>
 				</label>
@@ -1548,7 +1699,7 @@
 						type="color"
 						value={a2Color}
 						oninput={(event) => {
-							if (HEX_COLOR_PATTERN.test(event.currentTarget.value)) a2Color = event.currentTarget.value;
+							if (HEX_COLOR_PATTERN.test(event.currentTarget.value)) setAnchorColors(a1Color, event.currentTarget.value);
 						}}
 					/>
 				</label>
@@ -1556,7 +1707,20 @@
 					<li>
 						<button
 							type="button"
-							onclick={() => startNewPalette(randomAnchorHex(), randomAnchorHex())}
+							aria-pressed={currentIsFavorite}
+							onclick={toggleCurrentFavorite}
+						>
+							<Star filled={currentIsFavorite} />
+							Favorite
+						</button>
+					</li>
+					<li>
+						<button
+							type="button"
+							onclick={() => {
+								startNewPalette(randomAnchorHex(), randomAnchorHex());
+								recordHistoryNow();
+							}}
 						>
 							<Shuffle />
 							Shuffle
@@ -1565,7 +1729,10 @@
 					<li>
 						<button
 							type="button"
-							onclick={swapColors}
+							onclick={() => {
+								swapColors();
+								recordHistoryNow();
+							}}
 						>
 							<Swap />
 							Swap
@@ -1643,7 +1810,7 @@
 				<button
 					type="button"
 					onclick={resetHue}
-				>Reset</button>
+				><Reset />Reset</button>
 			</fieldset>
 
 			<fieldset>
@@ -1730,7 +1897,7 @@
 				<button
 					type="button"
 					onclick={resetLightness}
-				>Reset</button>
+				><Reset />Reset</button>
 			</fieldset>
 
 			<fieldset>
@@ -1783,7 +1950,7 @@
 						resetSaturation();
 						resetFade();
 					}}
-				>Reset</button>
+				><Reset />Reset</button>
 			</fieldset>
 
 			<fieldset>
@@ -1800,6 +1967,29 @@
 					<li><button type="button" onclick={downloadPaletteText}><Download />Text</button></li>
 					<li><button type="button" onclick={downloadPaletteAse}><Download />ASE</button></li>
 				</menu>
+			</fieldset>
+
+			<fieldset class="history">
+				<legend>History</legend>
+				<ul class="history-tiles">
+					{#each historyEntries.slice(0, PANEL_HISTORY_COUNT) as entry (entry.id)}
+						<li>
+							<HistoryTile
+								colors={entry.colors}
+								favorite={entry.favorite}
+								current={entry.id === currentHistoryId}
+								onclick={() => restoreHistoryEntry(entry.id)}
+							/>
+						</li>
+					{/each}
+				</ul>
+				<a
+					class="button"
+					href="#history"
+					onclick={() => {
+						if (phoneLayout) closeSettings();
+					}}
+				>Full History</a>
 			</fieldset>
 
 			<fieldset>
@@ -1872,16 +2062,19 @@
 		display: none;
 	}
 
-	/* The logo, centered, over the intro. */
+	/* The preview image, centered, over the intro. */
 	aside > div {
 		display: grid;
 		gap: 1.5rem;
 		padding: 2.5rem 1.5rem 1rem;
 
-		:global(svg) {
-			justify-self: center;
-			width: 14rem;
-			height: auto;
+		/* A banner across the column. The logo tile keeps the 14rem it had
+		   before the surface went behind it: the image is 630 high to the
+		   logo's 520 (see PreviewImage). */
+		> :global(.preview-image) {
+			width: 100%;
+			max-width: none;
+			height: calc(14rem * 630 / 520);
 		}
 
 		:global(p) {
@@ -2043,6 +2236,65 @@
 		color: var(--text);
 	}
 
+	/* The latest palettes, three across (two where the panel is narrow,
+	   which hides the ninth), then a link to the History tab. */
+	.history {
+		container-type: inline-size;
+	}
+
+	.history-tiles {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 0.8rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	@container (width < 280px) {
+		.history .history-tiles {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+
+			> li:nth-child(9) {
+				display: none;
+			}
+		}
+	}
+
+	/* Away from the History section, every palette but the one showing
+	   fades to grey, so they don't color how the palette reads. Hovering
+	   the section, or using it from the keyboard, brings them back; touch
+	   screens can't hover, so they always show. */
+	@media (hover: hover) {
+		.history:not(:hover, :has(:focus-visible)) :global(.history-tile:not([aria-current])) {
+			filter: grayscale(1);
+		}
+	}
+
+	/* The History tab: every palette, as many across as fit. */
+	#history .history-tiles {
+		grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+		gap: 1.2rem;
+	}
+
+	/* A link that looks like the panel's buttons. */
+	a.button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0.55em 0.8em;
+		font-size: var(--min-text);
+		font-weight: 500;
+		color: var(--text);
+		text-decoration: none;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+
+		&:hover {
+			border-color: var(--ring);
+		}
+	}
+
 	/* Full-width buttons, one per row. */
 	menu {
 		display: grid;
@@ -2061,11 +2313,13 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: 0.6ch;
+		/* The icons are trimmed to their drawn width (see Shuffle.svelte), so
+		   this is the space you see between icon and label. */
+		gap: 0.5em;
 		padding: 0.55em 0.8em;
 		font-family: inherit;
 		font-size: var(--min-text);
-		font-weight: 600;
+		font-weight: 500;
 		background: var(--background-button);
 		border: var(--border-button);
 		border-radius: 6px;
@@ -2076,9 +2330,11 @@
 			border-color: var(--ring);
 		}
 
+		/* About the label's capitals in height: Radix's icons fill most of
+		   their box. */
 		:global(svg) {
 			flex-shrink: 0;
-			height: 1.2em;
+			height: 0.9em;
 			width: auto;
 		}
 
@@ -2087,16 +2343,28 @@
 		}
 	}
 
-	/* Reset and Update: full width like the rest, but quieter. */
-	fieldset > button {
+	/* Every button in the control panel: plain, so its color doesn't
+	   compete with the palette's. */
+	form button {
 		background: transparent;
 		border: 1px solid var(--border);
 		color: var(--text);
+
+		:global(path) {
+			fill: var(--text);
+		}
 	}
 
-	/* Scroll bars in the theme's own colors. */
+	/* Scroll bars in the theme's own colors (the content and the panel
+	   inherit them). The page's own is hidden: it would only ever be a strip
+	   of dead space at the right edge. On phones the page still scrolls. */
 	:global(html:has(.studio)) {
 		scrollbar-color: var(--border) var(--content-background);
+		scrollbar-width: none;
+	}
+
+	:global(html:has(.studio)::-webkit-scrollbar) {
+		display: none;
 	}
 
 	:global(.studio pre) {
@@ -2105,19 +2373,16 @@
 	}
 
 	@supports not (scrollbar-color: auto) {
-		:global(html:has(.studio) ::-webkit-scrollbar),
-		:global(html:has(.studio)::-webkit-scrollbar) {
+		:global(html:has(.studio) ::-webkit-scrollbar) {
 			width: 10px;
 			height: 10px;
 		}
 
-		:global(html:has(.studio) ::-webkit-scrollbar-track),
-		:global(html:has(.studio)::-webkit-scrollbar-track) {
+		:global(html:has(.studio) ::-webkit-scrollbar-track) {
 			background: transparent;
 		}
 
-		:global(html:has(.studio) ::-webkit-scrollbar-thumb),
-		:global(html:has(.studio)::-webkit-scrollbar-thumb) {
+		:global(html:has(.studio) ::-webkit-scrollbar-thumb) {
 			background: var(--border);
 			border: 2px solid transparent;
 			border-radius: 10px;
@@ -2296,6 +2561,37 @@
 		}
 	}
 
+	/* Bluesky, after the tabs: at the bar's right end where there's room,
+	   and scrolling with them where there isn't (a scrolling row's auto
+	   margins come to nothing). The tabs stay centred in the space left. */
+	.studio > header li:first-child {
+		margin-inline-start: auto;
+	}
+
+	.studio > header li.bluesky {
+		flex-shrink: 0;
+		margin-inline-start: auto;
+
+		a {
+			display: flex;
+			align-items: center;
+			height: 100%;
+			box-sizing: border-box;
+		}
+
+		/* Unlike the tabs' words, it has no width of its own to keep, so
+		   in a crowded row it would shrink to nothing. */
+		:global(svg) {
+			flex-shrink: 0;
+			width: 1.25em;
+			height: 1.25em;
+		}
+
+		:global(path) {
+			fill: currentColor;
+		}
+	}
+
 	.studio > header li:has(> [aria-current="page"]) {
 		anchor-name: --current-tab;
 	}
@@ -2337,7 +2633,7 @@
 	}
 
 	/* A spacer above the tabs that scroll. */
-	main:has(> :is(#theory, #example, #about):not([hidden])) {
+	main:has(> :is(#theory, #example, #history, #about):not([hidden])) {
 		padding-top: 6rem;
 	}
 

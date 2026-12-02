@@ -1,7 +1,12 @@
 <script>
 	import * as content from "$lib/Content.svx";
+	import PreviewImage from "$lib/PreviewImage.svelte";
 
-	let { label = "An example blog post header in the palette's colors" } = $props();
+	let {
+		label = "An example blog post header in the palette's colors",
+		// The post's hero: the palette's link-preview image (see PreviewImage).
+		imageColors,
+	} = $props();
 </script>
 
 <div class="post-demo">
@@ -93,37 +98,12 @@
 				</ul>
 			</div>
 
-			<svg
-				class="picture"
-				viewBox="0 0 600 200"
-				width="600"
-				height="200"
-				aria-hidden="true"
-			>
-				<rect
-					width="600"
-					height="200"
-					fill="var(--info-background)"
+			<div class="picture">
+				<PreviewImage
+					colors={imageColors}
+					decorative
 				/>
-				<circle
-					cx="470"
-					cy="64"
-					r="30"
-					fill="var(--warning-06)"
-				/>
-				<path
-					d="M0 112 Q 120 64 255 96 T 600 78 V 200 H 0 Z"
-					fill="var(--tertiary-05)"
-				/>
-				<path
-					d="M0 140 Q 165 100 330 134 T 600 126 V 200 H 0 Z"
-					fill="var(--secondary-05)"
-				/>
-				<path
-					d="M0 168 Q 225 140 390 162 T 600 156 V 200 H 0 Z"
-					fill="var(--primary-05)"
-				/>
-			</svg>
+			</div>
 
 			<div class="text">
 				{@render content.demoPostExcerpt()}
@@ -140,9 +120,11 @@
 		container-type: inline-size;
 	}
 
-	/* Cut off by its bottom edge, mid-article. */
+	/* Cut off by its bottom edge, mid-article. The hero image is 630/1200
+	   as tall as it is wide, about 0.19 of the width more than a 3:1 one,
+	   so the height grows with the width to leave the same article below. */
 	[role="img"] {
-		height: 36em;
+		height: calc(36em + 19cqi);
 		overflow: hidden;
 		font-family: var(--heading-font);
 		line-height: 1.45;

@@ -16,10 +16,12 @@ export const LOGO_REGIONS = [
 ];
 
 // The link-preview image's regions: the logo's, plus the surface it sits
-// on, which fills the rest of the image.
+// on, which fills the rest of the image. The Worker's PNG has no dark mode;
+// the dark surface is for the image as the site shows it.
 export const OG_IMAGE_REGIONS = [
 	...LOGO_REGIONS,
 	{ key: "ogSurface", label: "Preview Image Surface", hue: 7, shade: 9 },
+	{ key: "ogSurfaceDark", label: "Preview Image Surface (Dark Mode)", hue: 7, shade: 6 },
 ];
 
 /**

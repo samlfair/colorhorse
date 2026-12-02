@@ -1,5 +1,5 @@
 <script module>
-  export { noscript, intro, feedback, roleModel, how, hue, warp, spread, hueShare, hueSlots, selection, schemeWheel, lightness, rampControls, fade, saturation, gamut, palette, paletteSpace, demoPostExcerpt, creator, module, credits }
+  export { noscript, intro, feedback, roleModel, historyFavorites, how, hue, warp, spread, hueShare, hueSlots, selection, schemeWheel, lightness, rampControls, fade, saturation, gamut, palette, paletteSpace, demoPostExcerpt, creator, module, credits }
 </script>
 
 <!-- Page -->
@@ -21,6 +21,12 @@ Color Horse uses modern color science to generate a harmonious color palette fro
 {#snippet feedback()}
 
 Have feedback, or found a bug? Send a message to [@color.horse](https://bsky.app/profile/color.horse) on Bluesky.
+
+{/snippet}
+
+{#snippet historyFavorites()}
+
+Favorite the palette showing with the Favorite button, above Shuffle, and it shows here.
 
 {/snippet}
 
@@ -187,8 +193,6 @@ Options match the settings here: `wheel`, `gamut`, `shadeCount`, `minLightness`,
 {#snippet credits()}
 
 This project is inspired by all of the creativity in the web dev community, especially developers working on color problems, like [Lea Verou](https://lea.verou.me/blog/2020/04/lch-colors-in-css-what-why-and-how/), [Adam Argyle](https://nerdy.dev/), and [David Aerne](https://bsky.app/profile/meodai.bsky.social). It's also worth mentioning that the branding of this website is not dissimilar to other [horse-themed design blogs](https://frontend.horse/).
-
-The icons are from [Font Awesome](https://fontawesome.com), except for the horse icons, which are by [Lewen Design](https://thenounproject.com/creator/lewen.design) via Noun Project.
 
 {/snippet}
 
