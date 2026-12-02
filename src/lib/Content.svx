@@ -26,7 +26,7 @@ Have feedback, or found a bug? Send a message to [@color.horse](https://bsky.app
 
 {#snippet historyFavorites()}
 
-Favorite the palette showing with the Favorite button, above Shuffle, and it shows here.
+Save palettes with the **Favorite** button in the control panel.
 
 {/snippet}
 
